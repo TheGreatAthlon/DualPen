@@ -526,6 +526,11 @@ body:not(.a11y-support-on) .file-tree [role="treeitem"][aria-expanded="true"]::b
   color: var(--text);
 }
 
+.settings-hint {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
 .settings-stepper {
   display: flex;
   align-items: center;

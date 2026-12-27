@@ -37,6 +37,9 @@ import {
   loadAccessibilitySupportPref,
   loadFontFamily,
   loadFontSize,
+  loadScreenReaderLines,
+  loadWordWrapPref,
+  saveWordWrapPref,
 } from "./settings";
 import { MarkdownPreviewPanel } from "./markdown-preview";
 import { attachDocCollaboratorsList, type DocCollaboratorsList } from "./doc-collaborators";
@@ -540,7 +543,6 @@ async function renderApp(): Promise<void> {
           <input type="file" id="import-zip-input" accept=".zip" class="visually-hidden" tabindex="-1" />
           <p id="move-status" class="tree-move-status" role="status"></p>
           <div id="tree-container"></div>
-          <div id="tree-announcer" role="status" class="visually-hidden"></div>
         </section>
         <section id="editor-pane" aria-label="Document editor">
           <div class="editor-toolbar">
@@ -554,6 +556,7 @@ async function renderApp(): Promise<void> {
           <div id="editor-container" role="none"></div>
         </section>
       </div>
+      <div id="tree-announcer" role="status" class="visually-hidden"></div>
     </div>
   `;
 
@@ -727,6 +730,28 @@ function setUpChat(): void {
   }
 }
 
+// Monaco exposes text to screen readers in pages of this many lines (default
+// 500). VoiceOver reads the whole page rather than the cursor's line, so a page
+// of 1 makes "read the whole field" and "read the current line" coincide. The
+// cost is that a selection spanning lines rewrites the exposed text on every
+// move, and drops the middle lines, so other screen readers can't tell what was
+// selected. Hence a setting, with a per-OS default (see settings.ts).
+//
+// With more than one line, Monaco's EditContext input (Chrome and Edge only) has
+// to be off: it ignores the accessibilitySupport option and trims the exposed
+// text to 500 characters either side of the selection, so the text would still
+// change on every move. The textarea input, which Firefox and Safari always use,
+// doesn't trim when accessibilitySupport is "on".
+function screenReaderOptions(): monaco.editor.IEditorOptions {
+  const on = loadAccessibilitySupportPref();
+  const lines = on ? loadScreenReaderLines() : 500;
+  return {
+    accessibilitySupport: on ? "on" : "auto",
+    accessibilityPageSize: lines,
+    editContext: !on || lines === 1,
+  };
+}
+
 function setUpMonaco(): void {
   const container = document.querySelector<HTMLElement>("#editor-container");
   if (!container) return;
@@ -748,14 +773,8 @@ function setUpMonaco(): void {
     model: currentModel,
     automaticLayout: true,
     readOnly: true,
-    accessibilitySupport: loadAccessibilitySupportPref() ? "on" : "auto",
-    // Monaco fills its screen-reader textarea with a page of accessibilityPageSize
-    // lines (default 500), and VoiceOver reads that whole field rather than the
-    // line the cursor is on. A page of 1 makes the field hold only the current
-    // line, so "read the whole field" and "read the current line" coincide. The
-    // trade-off is that a screen reader can no longer review surrounding lines
-    // from the field - acceptable here, since the editor is line-oriented.
-    accessibilityPageSize: loadAccessibilitySupportPref() ? 1 : 500,
+    ...screenReaderOptions(),
+    wordWrap: loadWordWrapPref() ? "on" : "off",
     fontFamily: loadFontFamily(),
     fontSize: loadFontSize(),
   });
@@ -897,11 +916,14 @@ function setUpSettings(): void {
   // duplicate dialogs in the DOM (mirrors setUpChat()).
   if (!settingsPanel) {
     settingsPanel = new SettingsPanel({
-      onAccessibilitySupportChange: (on) => {
-        monacoEditor?.updateOptions({
-          accessibilitySupport: on ? "on" : "auto",
-          accessibilityPageSize: on ? 1 : 500,
-        });
+      onAccessibilitySupportChange: () => {
+        monacoEditor?.updateOptions(screenReaderOptions());
+      },
+      onScreenReaderLinesChange: () => {
+        monacoEditor?.updateOptions(screenReaderOptions());
+      },
+      onWordWrapChange: (on) => {
+        monacoEditor?.updateOptions({ wordWrap: on ? "on" : "off" });
       },
       onFontChange: (family, size) => {
         monacoEditor?.updateOptions({ fontFamily: family, fontSize: size });
@@ -1028,10 +1050,13 @@ window.addEventListener("keydown", (e) => {
 });
 
 // On macOS, Option+letter composes a character (Option+W -> "∑"), so e.key
-// no longer names the letter. Fall back to the physical key code.
+// no longer names the letter. Fall back to the physical key code, but only
+// then: on AZERTY, Alt+W is physically KeyZ and must not match Alt+Z too.
 function isAltLetter(e: KeyboardEvent, letter: string): boolean {
   if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
-  return e.key.toLowerCase() === letter || e.code === `Key${letter.toUpperCase()}`;
+  const key = e.key.toLowerCase();
+  if (/^[a-z]$/.test(key)) return key === letter;
+  return e.code === `Key${letter.toUpperCase()}`;
 }
 
 // Registered once at module scope, like the F6 handler above, so it works
@@ -1118,6 +1143,20 @@ window.addEventListener("keydown", (e) => {
   e.preventDefault();
   if (currentUser?.is_guest) return;
   void recentModificationsPanel?.open();
+});
+
+// Alt+Z: toggle word wrap. Ignored while a dialog is open, since the Settings
+// dialog shows the same option and the live region is inert behind a modal.
+window.addEventListener("keydown", (e) => {
+  if (!isAltLetter(e, "z")) return;
+  if (!monacoEditor || document.querySelector("dialog[open]")) return;
+
+  e.preventDefault();
+  if (e.repeat) return;
+  const on = !loadWordWrapPref();
+  saveWordWrapPref(on);
+  monacoEditor.updateOptions({ wordWrap: on ? "on" : "off" });
+  announce(`Word wrap ${on ? "on" : "off"}`);
 });
 
 // F1 (or Alt+F1 as a fallback, since some browsers/OSes intercept bare F1

@@ -21,8 +21,10 @@ screen-reader-accessible, so blind and sighted collaborators can edit documents 
 - An in-app shortcut reference (`F1` / `Alt+F1`) listing every shortcut across the editor
   and file tree — see [`client/src/shortcuts-help.ts`](client/src/shortcuts-help.ts) for
   the authoritative list.
-- Per-user accessibility mode (on by default for new users), editor font/size, and
-  presence-sound mute/volume settings, all in one Settings dialog.
+- Per-user accessibility mode (on by default for new users), number of lines available to the
+  screen reader (500 by default, or just the current line on macOS, where VoiceOver reads
+  everything available), word wrap (also `Alt+Z`), editor font/size, and presence-sound
+  mute/volume settings, all in one Settings dialog.
 - Guest share links: a member creates an edit or view-only link for a document (Share button); anyone
   with the link joins by entering a name, no account needed. See [Guest share links](#guest-share-links).
 - Zip import and export, so you can easily migrate documents to or from DualPen

@@ -1,6 +1,8 @@
 const A11Y_SUPPORT_STORAGE_KEY = "collab-editor:accessibilitySupport";
 const FONT_FAMILY_STORAGE_KEY = "collab-editor:fontFamily";
 const FONT_SIZE_STORAGE_KEY = "collab-editor:fontSize";
+const WORD_WRAP_STORAGE_KEY = "collab-editor:wordWrap";
+const SCREEN_READER_LINES_STORAGE_KEY = "collab-editor:screenReaderLines";
 
 export const DEFAULT_FONT_SIZE = 14;
 export const MIN_FONT_SIZE = 10;
@@ -45,6 +47,36 @@ export function applyAccessibilitySupportBodyClass(on: boolean): void {
   document.body.classList.toggle(A11Y_SUPPORT_BODY_CLASS, on);
 }
 
+export const SCREEN_READER_LINE_CHOICES: { label: string; lines: number }[] = [
+  { label: "Current line only", lines: 1 },
+  { label: "10 lines", lines: 10 },
+  { label: "50 lines", lines: 50 },
+  { label: "100 lines", lines: 100 },
+  { label: "500 lines", lines: 500 },
+];
+
+// How many lines Monaco exposes to the screen reader at once. VoiceOver reads
+// everything exposed rather than just the cursor's line, so macOS defaults to
+// one line. Elsewhere, more lines are needed for the screen reader to follow a
+// selection that spans several of them.
+export function loadScreenReaderLines(): number {
+  const saved = Number(window.localStorage.getItem(SCREEN_READER_LINES_STORAGE_KEY));
+  if (SCREEN_READER_LINE_CHOICES.some((c) => c.lines === saved)) return saved;
+  return /Mac|iPhone|iPad/.test(navigator.platform) ? 1 : 500;
+}
+
+export function saveScreenReaderLines(lines: number): void {
+  window.localStorage.setItem(SCREEN_READER_LINES_STORAGE_KEY, String(lines));
+}
+
+export function loadWordWrapPref(): boolean {
+  return window.localStorage.getItem(WORD_WRAP_STORAGE_KEY) === "on";
+}
+
+export function saveWordWrapPref(on: boolean): void {
+  window.localStorage.setItem(WORD_WRAP_STORAGE_KEY, on ? "on" : "off");
+}
+
 export function loadFontFamily(): string {
   const saved = window.localStorage.getItem(FONT_FAMILY_STORAGE_KEY);
   // Only trust a saved value if it's still one of the curated choices - the
@@ -72,6 +104,8 @@ export function saveFontSize(size: number): void {
 
 export interface SettingsPanelCallbacks {
   onAccessibilitySupportChange: (on: boolean) => void;
+  onScreenReaderLinesChange: (lines: number) => void;
+  onWordWrapChange: (on: boolean) => void;
   onFontChange: (family: string, size: number) => void;
   onPresenceMutedChange: (muted: boolean) => void;
   onPresenceVolumeChange: (volume: number) => void;
@@ -81,7 +115,7 @@ export interface SettingsPanelCallbacks {
 
 /**
  * Consolidated settings dialog: accessibility mode, presence sound
- * mute/volume, and per-user font family/size with a live preview. Built on
+ * mute/volume, word wrap, and font family/size with a live preview. Built on
  * a native <dialog>, created once and reused (mirrors chat.ts's ChatPanel),
  * so preview state doesn't need to be rebuilt on every open.
  */
@@ -90,10 +124,15 @@ export class SettingsPanel {
   private previewEl: HTMLElement;
   private fontSelect: HTMLSelectElement;
   private sizeInput: HTMLInputElement;
+  private wordWrapToggle: HTMLInputElement;
 
   constructor(callbacks: SettingsPanelCallbacks) {
     const fontOptions = FONT_CHOICES.map(
       (f) => `<option value="${f.family.replace(/"/g, "&quot;")}">${f.label}</option>`,
+    ).join("");
+
+    const lineOptions = SCREEN_READER_LINE_CHOICES.map(
+      (c) => `<option value="${c.lines}">${c.label}</option>`,
     ).join("");
 
     this.dialog = document.createElement("dialog");
@@ -107,6 +146,14 @@ export class SettingsPanel {
           <input type="checkbox" id="settings-a11y-toggle" />
           Screen reader optimized mode
         </label>
+        <label class="settings-row" for="settings-sr-lines-select">
+          Lines available to screen reader
+          <select id="settings-sr-lines-select" aria-describedby="settings-sr-lines-hint">${lineOptions}</select>
+        </label>
+        <p id="settings-sr-lines-hint" class="settings-hint">
+          More lines let your screen reader follow selections across lines. If it reads
+          too much at once, as VoiceOver can, choose "Current line only".
+        </p>
       </div>
       <div class="settings-section">
         <h3>Presence sounds</h3>
@@ -120,7 +167,11 @@ export class SettingsPanel {
         </label>
       </div>
       <div class="settings-section">
-        <h3>Editor font</h3>
+        <h3>Editor</h3>
+        <label class="settings-checkbox-row">
+          <input type="checkbox" id="settings-word-wrap-toggle" />
+          Word wrap
+        </label>
         <label class="settings-row" for="settings-font-select">
           Font
           <select id="settings-font-select">${fontOptions}</select>
@@ -142,6 +193,8 @@ export class SettingsPanel {
     document.body.appendChild(this.dialog);
 
     const a11yToggle = this.dialog.querySelector<HTMLInputElement>("#settings-a11y-toggle")!;
+    const linesSelect = this.dialog.querySelector<HTMLSelectElement>("#settings-sr-lines-select")!;
+    this.wordWrapToggle = this.dialog.querySelector<HTMLInputElement>("#settings-word-wrap-toggle")!;
     const muteToggle = this.dialog.querySelector<HTMLInputElement>("#settings-presence-mute-toggle")!;
     const volumeSlider = this.dialog.querySelector<HTMLInputElement>("#settings-presence-volume-slider")!;
     this.fontSelect = this.dialog.querySelector<HTMLSelectElement>("#settings-font-select")!;
@@ -152,10 +205,24 @@ export class SettingsPanel {
     const closeBtn = this.dialog.querySelector<HTMLButtonElement>("#settings-close-btn")!;
 
     a11yToggle.checked = loadAccessibilitySupportPref();
+    linesSelect.disabled = !a11yToggle.checked;
     a11yToggle.addEventListener("change", () => {
       saveAccessibilitySupportPref(a11yToggle.checked);
       applyAccessibilitySupportBodyClass(a11yToggle.checked);
+      linesSelect.disabled = !a11yToggle.checked;
       callbacks.onAccessibilitySupportChange(a11yToggle.checked);
+    });
+
+    linesSelect.value = String(loadScreenReaderLines());
+    linesSelect.addEventListener("change", () => {
+      const lines = Number(linesSelect.value);
+      saveScreenReaderLines(lines);
+      callbacks.onScreenReaderLinesChange(lines);
+    });
+
+    this.wordWrapToggle.addEventListener("change", () => {
+      saveWordWrapPref(this.wordWrapToggle.checked);
+      callbacks.onWordWrapChange(this.wordWrapToggle.checked);
     });
 
     muteToggle.checked = callbacks.getPresenceMuted();
@@ -206,6 +273,8 @@ export class SettingsPanel {
   }
 
   openFocused(): void {
+    // Alt+Z can change this while the dialog is closed.
+    this.wordWrapToggle.checked = loadWordWrapPref();
     if (!this.dialog.open) this.dialog.showModal();
     this.fontSelect.focus();
   }

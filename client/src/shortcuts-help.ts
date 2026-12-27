@@ -16,6 +16,7 @@ const SHORTCUT_GROUPS: { title: string; items: [string, string][] }[] = [
       [`${ALT}+O`, "Outline of headings in current document"],
       [`${ALT}+W`, "Announce who's online"],
       [`${ALT}+M`, "Recently modified files"],
+      [`${ALT}+Z`, "Toggle word wrap"],
       ["Ctrl+M", "Toggle Tab moves focus vs. inserts tab (editor)"],
       [`F1 / ${ALT}+F1`, "Show this help"],
     ],
